@@ -29,6 +29,7 @@ limitations under the License.
 */
 package com.scientiamobile.wurfl.wmclient;
 
+import com.google.gson.Gson;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.collections4.iterators.EmptyIterator;
 import org.apache.commons.collections4.iterators.IteratorEnumeration;
@@ -85,6 +86,16 @@ public class WmClientTest {
     public void javaVersionTest(){
         boolean isJava8min = SystemUtils.isJavaVersionAtLeast(JavaVersion.JAVA_1_8);
         assertTrue(isJava8min, "Java 8 is the minimum version required to run WMClient and its tests");
+    }
+
+    @Test
+    public void deviceMtimeIsParsed64BitTest() {
+        // A timestamp past Integer.MAX_VALUE must still parse and keep its full value now that mtime is a long.
+        long mtime = 2147483648L; // Integer.MAX_VALUE + 1
+        String json = "{\"capabilities\":{},\"error\":\"\",\"mtime\":" + mtime + ",\"ltime\":\"2026-12-22\"}";
+        Model.JSONDeviceData device = new Gson().fromJson(json, Model.JSONDeviceData.class);
+        assertNotNull(device);
+        assertEquals(device.mtime, mtime);
     }
 
     @Test

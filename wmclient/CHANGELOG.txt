@@ -1,9 +1,10 @@
-2.2.0 - December 22, 2026
+3.0.0 - December 22, 2026
 -------------------------------------
+- BREAKING: JSONDeviceData.mtime is now a long (was int) and its constructor takes a long, so large Unix-seconds timestamps are not truncated to 32 bits; code that read mtime as an int or called the int constructor must be recompiled
 - Added getCacheStats() / resetCacheStats() and the JSONStatsData model to read cache hit/miss statistics for the user-agent and device-id caches
 - Requests now send a "java-wmclient-api-<version>" token in the User-Agent header (the Apache HttpClient UA is kept as postfix)
 - Added a create() overload that accepts a User-Agent token prefix, so wrapper clients (e.g. Scala) can prepend their own token
-- getApiVersion() now reports the package version (2.2.0)
+- getApiVersion() now reports the package version (3.0.0)
 
 2.1.9 - July 15, 2025
 -------------------------------------
