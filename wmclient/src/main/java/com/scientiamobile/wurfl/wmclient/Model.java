@@ -265,4 +265,65 @@ public class Model {
         public String osVersion;
     }
 
+    /**
+     * Holds a snapshot of the client cache hit/miss statistics, as returned by
+     * {@link WmClient#getCacheStats()}.
+     */
+    public static class JSONStatsData {
+
+        /** Number of user-agent/headers lookups served from the cache */
+        @SerializedName("user_agent_cache_hits")
+        private final long userAgentCacheHits;
+
+        /** Number of user-agent/headers lookups fetched from the server */
+        @SerializedName("user_agent_cache_misses")
+        private final long userAgentCacheMisses;
+
+        /** Number of device-id lookups served from the cache */
+        @SerializedName("device_id_cache_hits")
+        private final long deviceIdCacheHits;
+
+        /** Number of device-id lookups fetched from the server */
+        @SerializedName("device_id_cache_misses")
+        private final long deviceIdCacheMisses;
+
+        /** Unix timestamp (seconds) of the last statistics reset */
+        @SerializedName("last_reset_timestamp")
+        private final long lastResetTimestamp;
+
+        public JSONStatsData(long userAgentCacheHits, long userAgentCacheMisses,
+                             long deviceIdCacheHits, long deviceIdCacheMisses, long lastResetTimestamp) {
+            this.userAgentCacheHits = userAgentCacheHits;
+            this.userAgentCacheMisses = userAgentCacheMisses;
+            this.deviceIdCacheHits = deviceIdCacheHits;
+            this.deviceIdCacheMisses = deviceIdCacheMisses;
+            this.lastResetTimestamp = lastResetTimestamp;
+        }
+
+        /** @return number of user-agent/headers lookups served from the cache */
+        public long getUserAgentCacheHits() {
+            return userAgentCacheHits;
+        }
+
+        /** @return number of user-agent/headers lookups fetched from the server */
+        public long getUserAgentCacheMisses() {
+            return userAgentCacheMisses;
+        }
+
+        /** @return number of device-id lookups served from the cache */
+        public long getDeviceIdCacheHits() {
+            return deviceIdCacheHits;
+        }
+
+        /** @return number of device-id lookups fetched from the server */
+        public long getDeviceIdCacheMisses() {
+            return deviceIdCacheMisses;
+        }
+
+        /** @return Unix timestamp (seconds) of the last statistics reset */
+        public long getLastResetTimestamp() {
+            return lastResetTimestamp;
+        }
+    }
+
 }

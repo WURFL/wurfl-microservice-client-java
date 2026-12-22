@@ -1,6 +1,6 @@
 2.2.0 - December 22, 2026
 -------------------------------------
-- Version bump to 2.2.0
+- Added getCacheStats() / resetCacheStats() and the JSONStatsData model to read cache hit/miss statistics for the user-agent and device-id caches
 - getApiVersion() now reports the package version (2.2.0)
 
 2.1.9 - July 15, 2025

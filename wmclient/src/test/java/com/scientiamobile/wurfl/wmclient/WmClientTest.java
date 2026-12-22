@@ -846,7 +846,101 @@ public class WmClientTest {
         cachedClient.destroyConnection();
     }
 
+    @Test
+    public void getCacheStatsHitsAndMissesTest() throws WmException {
+        WmClient client = createTestCachedClient(1000);
+        try {
+            client.resetCacheStats();
 
+            String ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 10_2_1 like Mac OS X) AppleWebKit/602.4.6 (KHTML, like Gecko) Version/10.0 Mobile/14D27 Safari/602.1";
+            // First user-agent lookup is a miss, the second (identical) is a cache hit
+            client.lookupUseragent(ua);
+            client.lookupUseragent(ua);
+            // Same for a device-id lookup
+            client.lookupDeviceId("nokia_generic_series40");
+            client.lookupDeviceId("nokia_generic_series40");
+
+            Model.JSONStatsData stats = client.getCacheStats();
+            assertEquals(stats.getUserAgentCacheHits(), 1L);
+            assertEquals(stats.getUserAgentCacheMisses(), 1L);
+            assertEquals(stats.getDeviceIdCacheHits(), 1L);
+            assertEquals(stats.getDeviceIdCacheMisses(), 1L);
+            assertTrue(stats.getLastResetTimestamp() > 0);
+        } finally {
+            client.destroyConnection();
+        }
+    }
+
+    @Test
+    public void getCacheStatsWithCacheDisabledTest() throws WmException {
+        // No setCacheSize: caching is disabled, so neither hits nor misses are counted
+        WmClient client = createNonCachedTestClient();
+        try {
+            client.lookupUseragent("Mozilla/5.0 (iPhone; CPU iPhone OS 10_2_1 like Mac OS X) AppleWebKit/602.4.6 (KHTML, like Gecko) Version/10.0 Mobile/14D27 Safari/602.1");
+            client.lookupDeviceId("nokia_generic_series40");
+
+            Model.JSONStatsData stats = client.getCacheStats();
+            assertEquals(stats.getUserAgentCacheHits(), 0L);
+            assertEquals(stats.getUserAgentCacheMisses(), 0L);
+            assertEquals(stats.getDeviceIdCacheHits(), 0L);
+            assertEquals(stats.getDeviceIdCacheMisses(), 0L);
+        } finally {
+            client.destroyConnection();
+        }
+    }
+
+    @Test
+    public void resetCacheStatsTest() throws WmException {
+        WmClient client = createTestCachedClient(1000);
+        try {
+            client.lookupUseragent("Mozilla/5.0 (iPhone; CPU iPhone OS 10_2_1 like Mac OS X) AppleWebKit/602.4.6 (KHTML, like Gecko) Version/10.0 Mobile/14D27 Safari/602.1");
+            assertTrue(client.getCacheStats().getUserAgentCacheMisses() > 0);
+
+            client.resetCacheStats();
+            Model.JSONStatsData stats = client.getCacheStats();
+            assertEquals(stats.getUserAgentCacheHits(), 0L);
+            assertEquals(stats.getUserAgentCacheMisses(), 0L);
+            assertEquals(stats.getDeviceIdCacheHits(), 0L);
+            assertEquals(stats.getDeviceIdCacheMisses(), 0L);
+            assertTrue(stats.getLastResetTimestamp() > 0);
+        } finally {
+            client.destroyConnection();
+        }
+    }
+
+    @Test
+    public void cacheStatsResetWhenCachesClearedTest() throws WmException {
+        WmClient client = createTestCachedClient(1000);
+        try {
+            client.lookupUseragent("Mozilla/5.0 (iPhone; CPU iPhone OS 10_2_1 like Mac OS X) AppleWebKit/602.4.6 (KHTML, like Gecko) Version/10.0 Mobile/14D27 Safari/602.1");
+            assertTrue(client.getCacheStats().getUserAgentCacheMisses() > 0);
+
+            // Changing the requested capabilities clears the caches, which also resets the stats
+            client.setRequestedCapabilities(new String[]{"brand_name"});
+            Model.JSONStatsData stats = client.getCacheStats();
+            assertEquals(stats.getUserAgentCacheHits(), 0L);
+            assertEquals(stats.getUserAgentCacheMisses(), 0L);
+            assertEquals(stats.getDeviceIdCacheHits(), 0L);
+            assertEquals(stats.getDeviceIdCacheMisses(), 0L);
+        } finally {
+            client.destroyConnection();
+        }
+    }
+
+    // Creates a test client without a cache (caching disabled).
+    public WmClient createNonCachedTestClient() throws WmException {
+        String host = "localhost";
+        String port = "8080";
+        String envHost = System.getenv("WM_HOST");
+        String envPort = System.getenv("WM_PORT");
+        if (StringUtils.isNotEmpty(envHost)){
+            host = envHost;
+        }
+        if(StringUtils.isNotEmpty(envPort)){
+            port = envPort;
+        }
+        return WmClient.create("http", host, port, "");
+    }
 
     static List<Callable<Boolean>> createLookupTasks(int numTasks, final WmClient client) {
         final Map<String,String> testData = createExpectedValueMap(client);
