@@ -46,6 +46,7 @@ import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClients;
 import org.apache.http.impl.conn.PoolingHttpClientConnectionManager;
 import org.apache.http.util.EntityUtils;
+import org.apache.http.util.VersionInfo;
 
 import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
@@ -116,7 +117,7 @@ public class WmClient {
     // internal http client
     private CloseableHttpClient _internalClient;
 
-    private WmClient(String scheme, String host, String port, String baseURI) throws WmException {
+    private WmClient(String scheme, String host, String port, String baseURI, String wmClientUserAgentPrefix) throws WmException {
 
         this.scheme = scheme;
         this.host = host;
@@ -131,7 +132,10 @@ public class WmClient {
             PoolingHttpClientConnectionManager cm = new PoolingHttpClientConnectionManager();
             // Increase max total connection to 200
             cm.setMaxTotal(200);
-            _internalClient = HttpClients.custom().setConnectionManager(cm).build();
+            // Wrapper clients (e.g. Scala) may prepend their own token; a null prefix means none
+            String prefix = (wmClientUserAgentPrefix == null) ? "" : wmClientUserAgentPrefix;
+            _internalClient = HttpClients.custom().setConnectionManager(cm)
+                    .setUserAgent(getWmClientUserAgent(prefix)).build();
         } else {
             throw new WmException("Invalid connection scheme specified:  [" + scheme + " ]");
         }
@@ -157,9 +161,27 @@ public class WmClient {
      * @throws WmException In case a connection error occurs
      */
     public static WmClient create(String scheme, String host, String port, String baseURI) throws WmException {
+        return create(scheme, host, port, baseURI, "");
+    }
+
+    /**
+     * Creates an instance of a WURFL Microservice client that prepends the given token prefix to its
+     * own User-Agent header. Intended for wrapper clients (e.g. the Scala client) that need the WM
+     * server to tell their traffic apart; application code should use the four-argument create().
+     *
+     * @param scheme                   protocol scheme
+     * @param host                     host of the WM server
+     * @param port                     port of the WM server
+     * @param baseURI                  any base URI which must be added after the host (NOT including the endpoints, which are handled by the client).
+     *                                 This may be useful, for example, with thrird parties VMs (like docker or AWS). Leave empty or null if not needed.
+     * @param wmClientUserAgentPrefix  token prepended to this client's User-Agent header (include a trailing space); null or empty means none
+     * @return The instance of the WM client
+     * @throws WmException In case a connection error occurs
+     */
+    public static WmClient create(String scheme, String host, String port, String baseURI, String wmClientUserAgentPrefix) throws WmException {
 
         try {
-            WmClient client = new WmClient(scheme, host, port, baseURI);
+            WmClient client = new WmClient(scheme, host, port, baseURI, wmClientUserAgentPrefix);
             // Test server connection and save important headers taken using getInfo function
             Model.JSONInfoData info = client.getInfo();
 
@@ -641,6 +663,16 @@ public class WmClient {
      */
     public String getApiVersion() {
         return "2.2.0";
+    }
+
+    // Builds this client's HTTP User-Agent: the WM client token
+    // ("java-wmclient-api-<version>") followed by the default Apache HttpClient UA.
+    // The prefix lets wrapper clients prepend their own token; the internal client passes "".
+    // Package-private so same-package tests can assert it without exposing it in the public API.
+    String getWmClientUserAgent(String prefix) {
+        String apacheUserAgent = VersionInfo.getUserAgent(
+                "Apache-HttpClient", "org.apache.http.client", WmClient.class);
+        return prefix + "java-wmclient-api-" + getApiVersion() + " " + apacheUserAgent;
     }
 
     private void clearCaches() {

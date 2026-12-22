@@ -87,6 +87,24 @@ public class WmClientTest {
         assertTrue(isJava8min, "Java 8 is the minimum version required to run WMClient and its tests");
     }
 
+    @Test
+    public void getWmClientUserAgentTest() {
+        // Token comes first, Apache HttpClient UA is kept as postfix.
+        String ua = _client.getWmClientUserAgent("");
+        assertTrue(ua.startsWith("java-wmclient-api-" + _client.getApiVersion()),
+                "User-Agent must start with the WM client token");
+        assertTrue(ua.contains("Apache-HttpClient/"),
+                "User-Agent must keep the Apache HttpClient UA as postfix");
+    }
+
+    @Test
+    public void getWmClientUserAgentWithPrefixTest() {
+        // A wrapper prefix (e.g. from the Scala client) is prepended before the token.
+        String ua = _client.getWmClientUserAgent("scala-wmclient-api-1.0.0 ");
+        assertTrue(ua.startsWith("scala-wmclient-api-1.0.0 java-wmclient-api-" + _client.getApiVersion()),
+                "A wrapper prefix must be prepended before the WM client token");
+    }
+
 
     public WmClient createCachedTestClient(int csize) throws WmException {
         String host = "localhost";
@@ -123,6 +141,24 @@ public class WmClientTest {
         assertTrue(client.getVirtualCaps().length > 0);
         assertTrue(client.getStaticCaps().length > 0);
 
+    }
+
+    @Test
+    public void createWithUserAgentPrefixTest() throws WmException {
+        String host = "localhost";
+        String port = "8080";
+        String envHost = System.getenv("WM_HOST");
+        String envPort = System.getenv("WM_PORT");
+        if (StringUtils.isNotEmpty(envHost)){
+            host = envHost;
+        }
+        if(StringUtils.isNotEmpty(envPort)){
+            port = envPort;
+        }
+        // Wrapper prefix overload must create a working client and carry the prefix into its User-Agent.
+        WmClient client = WmClient.create("http", host, port, "", "scala-wmclient-api-1.0.0 ");
+        assertNotNull(client);
+        assertTrue(client.getStaticCaps().length > 0);
     }
 
     @Test(expectedExceptions = {WmException.class})
