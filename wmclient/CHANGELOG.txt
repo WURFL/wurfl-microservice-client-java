@@ -4,6 +4,7 @@
 - Added getCacheStats() / resetCacheStats() and the JSONStatsData model to read cache hit/miss statistics for the user-agent and device-id caches
 - Requests now send a "java-wmclient-api-<version>" token in the User-Agent header (the Apache HttpClient UA is kept as postfix)
 - Added a create() overload that accepts a User-Agent token prefix, so wrapper clients (e.g. Scala) can prepend their own token
+- Added setHTTPTimeout(connection, transfer) (seconds; <= 0 selects the default) and now applies default timeouts of 10s connect / 60s transfer; previously requests could block indefinitely. Behaviour change: a request to an unresponsive server now fails instead of hanging
 - getApiVersion() now reports the package version (3.0.0)
 
 2.1.9 - July 15, 2025

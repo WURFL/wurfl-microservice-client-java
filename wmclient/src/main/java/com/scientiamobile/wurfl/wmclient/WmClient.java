@@ -38,6 +38,7 @@ import org.apache.http.HttpEntity;
 import org.apache.http.HttpResponse;
 import org.apache.http.client.ClientProtocolException;
 import org.apache.http.client.ResponseHandler;
+import org.apache.http.client.config.RequestConfig;
 import org.apache.http.client.methods.HttpGet;
 import org.apache.http.client.methods.HttpPost;
 import org.apache.http.entity.ContentType;
@@ -116,6 +117,13 @@ public class WmClient {
 
     // internal http client
     private CloseableHttpClient _internalClient;
+
+    // Default HTTP timeouts, in milliseconds (10s connect, 60s transfer), matching the Go client defaults
+    private final static int DEFAULT_CONN_TIMEOUT_MS = 10000;
+    private final static int DEFAULT_TRANSFER_TIMEOUT_MS = 60000;
+    // Per-request timeout config; volatile so setHTTPTimeout swaps it safely while other threads send requests
+    private volatile RequestConfig requestConfig =
+            buildRequestConfig(DEFAULT_CONN_TIMEOUT_MS, DEFAULT_TRANSFER_TIMEOUT_MS);
 
     private WmClient(String scheme, String host, String port, String baseURI, String wmClientUserAgentPrefix) throws WmException {
 
@@ -223,6 +231,7 @@ public class WmClient {
     public Model.JSONInfoData getInfo() throws WmException {
         try {
             final HttpGet req = new HttpGet(createUrl("/v2/getinfo/json"));
+            req.setConfig(requestConfig);
             Class<Model.JSONInfoData> type = Model.JSONInfoData.class;
             Model.JSONInfoData info = _internalClient.execute(req, new WmDataHandler<>(type));
             if (!(checkData(info))) {
@@ -287,6 +296,7 @@ public class WmClient {
 
         try {
             final HttpGet req = new HttpGet(createUrl("/v2/alldeviceosversions/json"));
+            req.setConfig(requestConfig);
             Class<Model.JSONDeviceOsVersions[]> type = Model.JSONDeviceOsVersions[].class;
             Model.JSONDeviceOsVersions[] localOSes = _internalClient.execute(req, new WmDataHandler<>(type));
 
@@ -345,6 +355,7 @@ public class WmClient {
         // No values already loaded, let's do it.
         try {
             final HttpGet req = new HttpGet(createUrl("/v2/alldevices/json"));
+            req.setConfig(requestConfig);
             Class<Model.JSONMakeModel[]> type = Model.JSONMakeModel[].class;
             Model.JSONMakeModel[] localMakeModels = _internalClient.execute(req, new WmDataHandler<>(type));
 
@@ -615,6 +626,7 @@ public class WmClient {
                 ContentType.APPLICATION_JSON);
 
         HttpPost postMethod = new HttpPost(createUrl(path));
+        postMethod.setConfig(requestConfig);
         postMethod.setEntity(requestEntity);
 
         Class<Model.JSONDeviceData> type = Model.JSONDeviceData.class;
@@ -663,6 +675,36 @@ public class WmClient {
      */
     public String getApiVersion() {
         return "3.0.0";
+    }
+
+    private static RequestConfig buildRequestConfig(int connTimeoutMs, int transferTimeoutMs) {
+        // connect = time to establish the connection; socket = inactivity while reading the response.
+        // Apache HttpClient has no total-request cap, so this is functional-equivalence, not an exact
+        // match of the Go client's whole-request timeout (see WPC-369).
+        return RequestConfig.custom()
+                .setConnectTimeout(connTimeoutMs)
+                .setConnectionRequestTimeout(connTimeoutMs)
+                .setSocketTimeout(transferTimeoutMs)
+                .build();
+    }
+
+    /**
+     * Sets the connection and transfer timeouts, in seconds, used by this client on every request.
+     * A value &lt;= 0 selects the default (10s for the connection, 60s for the transfer).
+     * It is safe to call while other threads use the client: requests already started keep the previous timeouts.
+     *
+     * @param connection connection timeout in seconds (&lt;= 0 selects the default)
+     * @param transfer   transfer timeout in seconds (&lt;= 0 selects the default)
+     */
+    public void setHTTPTimeout(int connection, int transfer) {
+        int connTimeoutMs = (connection > 0) ? connection * 1000 : DEFAULT_CONN_TIMEOUT_MS;
+        int transferTimeoutMs = (transfer > 0) ? transfer * 1000 : DEFAULT_TRANSFER_TIMEOUT_MS;
+        this.requestConfig = buildRequestConfig(connTimeoutMs, transferTimeoutMs);
+    }
+
+    // Package-private: lets same-package tests assert the current timeouts without widening the public API
+    RequestConfig getRequestConfig() {
+        return requestConfig;
     }
 
     // Builds this client's HTTP User-Agent: the WM client token
