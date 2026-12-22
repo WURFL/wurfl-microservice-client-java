@@ -51,6 +51,7 @@ import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static com.scientiamobile.wurfl.wmclient.Model.newRequest;
 
@@ -82,6 +83,14 @@ public class WmClient {
     // Internal caches
     private LRUCache<String, Model.JSONDeviceData> devIDCache; // Maps device ID -> JSONDeviceData
     private LRUCache<String, Model.JSONDeviceData> uaCache; // Maps concat headers (mainly UA) -> JSONDeviceData
+
+    // Cache hit/miss statistics. Atomic counters, since the client is shared across threads.
+    private final AtomicLong cacheHitUser = new AtomicLong();
+    private final AtomicLong cacheMissUser = new AtomicLong();
+    private final AtomicLong cacheHitDevice = new AtomicLong();
+    private final AtomicLong cacheMissDevice = new AtomicLong();
+    // Unix time (seconds) of the last statistics reset
+    private final AtomicLong cacheLastResetTimestamp = new AtomicLong(System.currentTimeMillis() / 1000L);
 
     // Time of last WURFL.xml file load on server
     private String ltime;
@@ -565,11 +574,13 @@ public class WmClient {
             if (cacheType.equals(DEVICE_ID_CACHE_TYPE) && devIDCache != null) {
                 device = devIDCache.getEntry(request.getWurflId());
                 if (device != null) {
+                    cacheHitDevice.incrementAndGet();
                     return device;
                 }
             } else if (cacheType.equals(USERAGENT_CACHE_TYPE) && uaCache != null) {
                 device = uaCache.getEntry(cacheKey);
                 if (device != null) {
+                    cacheHitUser.incrementAndGet();
                     return device;
                 }
             }
@@ -593,6 +604,14 @@ public class WmClient {
 
             // Check if caches must be cleared before adding a new device
             clearCachesIfNeeded(device.ltime);
+
+            // The lookup reached the server: count a miss (only while caching is enabled for this type)
+            if (USERAGENT_CACHE_TYPE.equals(cacheType) && uaCache != null) {
+                cacheMissUser.incrementAndGet();
+            } else if (DEVICE_ID_CACHE_TYPE.equals(cacheType) && devIDCache != null) {
+                cacheMissDevice.incrementAndGet();
+            }
+
             if (cacheType != null) {
                 if (cacheType.equals(USERAGENT_CACHE_TYPE) && devIDCache != null && !"".equals(cacheKey)) {
                     safePutDevice(uaCache, cacheKey, device);
@@ -642,6 +661,9 @@ public class WmClient {
             deviceOSes = new String[0];
             deviceOsVersionsMap = new HashMap<>();
         }
+
+        // Clearing the caches invalidates the entries the stats describe: reset the counters too.
+        resetCacheStats();
     }
 
 
@@ -694,6 +716,36 @@ public class WmClient {
         }
 
         return csize;
+    }
+
+    /**
+     * Returns a snapshot of the cache hit/miss statistics for the user agent and device ID caches.
+     * A hit is counted when a lookup is served from the cache, a miss when it must be fetched from the
+     * server; both are counted only while caching is enabled (see {@link #setCacheSize(int)}). The counters
+     * are reset by {@link #resetCacheStats()} and whenever the caches are cleared (a change to the requested
+     * capabilities or a server data reload). Each counter is read atomically, but the snapshot may reflect a
+     * lookup updating a counter concurrently.
+     * @return a {@link com.scientiamobile.wurfl.wmclient.Model.JSONStatsData} with the current counters
+     */
+    public Model.JSONStatsData getCacheStats() {
+        return new Model.JSONStatsData(
+                cacheHitUser.get(),
+                cacheMissUser.get(),
+                cacheHitDevice.get(),
+                cacheMissDevice.get(),
+                cacheLastResetTimestamp.get());
+    }
+
+    /**
+     * Resets the cache hit/miss counters to zero and stamps the last reset time with the current time.
+     * It only resets the statistics; it does not clear the cached data.
+     */
+    public void resetCacheStats() {
+        cacheHitUser.set(0);
+        cacheMissUser.set(0);
+        cacheHitDevice.set(0);
+        cacheMissDevice.set(0);
+        cacheLastResetTimestamp.set(System.currentTimeMillis() / 1000L);
     }
 }
 
