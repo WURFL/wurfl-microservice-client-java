@@ -662,7 +662,7 @@ public class WmClient {
      * @return This client API version
      */
     public String getApiVersion() {
-        return "2.2.0";
+        return "3.0.0";
     }
 
     // Builds this client's HTTP User-Agent: the WM client token

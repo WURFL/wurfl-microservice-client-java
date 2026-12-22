@@ -141,8 +141,9 @@ public class Model {
         @SerializedName("error")
         public String error;
 
+        // 64-bit: mtime is a Unix-seconds timestamp and must not be truncated to 32 bits
         @SerializedName("mtime")
-        public int mtime;
+        public long mtime;
 
         @SerializedName("ltime")
         public String ltime;
@@ -152,7 +153,7 @@ public class Model {
          * @param capabilities a map of device capabilities mapped as capability name,capability value
          * @param error an error message
          */
-        public JSONDeviceData(Map<String, String> capabilities, String error, int mtime) {
+        public JSONDeviceData(Map<String, String> capabilities, String error, long mtime) {
 
 
             this.capabilities = capabilities;
