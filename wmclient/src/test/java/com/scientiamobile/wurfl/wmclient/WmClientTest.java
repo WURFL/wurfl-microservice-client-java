@@ -109,6 +109,27 @@ public class WmClientTest {
     }
 
     @Test
+    public void setHTTPTimeoutTest() throws WmException {
+        WmClient client = createCachedTestClient(1000);
+        // Default timeouts: 10s connect, 60s transfer
+        assertEquals(client.getRequestConfig().getConnectTimeout(), 10000);
+        assertEquals(client.getRequestConfig().getSocketTimeout(), 60000);
+        // Seconds are converted to milliseconds
+        client.setHTTPTimeout(5, 15);
+        assertEquals(client.getRequestConfig().getConnectTimeout(), 5000);
+        assertEquals(client.getRequestConfig().getConnectionRequestTimeout(), 5000);
+        assertEquals(client.getRequestConfig().getSocketTimeout(), 15000);
+        // A value <= 0 restores the default
+        client.setHTTPTimeout(0, -1);
+        assertEquals(client.getRequestConfig().getConnectTimeout(), 10000);
+        assertEquals(client.getRequestConfig().getSocketTimeout(), 60000);
+        // Requests still work with custom timeouts applied
+        client.setHTTPTimeout(10, 30);
+        assertNotNull(client.getInfo());
+        client.destroyConnection();
+    }
+
+    @Test
     public void getWmClientUserAgentWithPrefixTest() {
         // A wrapper prefix (e.g. from the Scala client) is prepended before the token.
         String ua = _client.getWmClientUserAgent("scala-wmclient-api-1.0.0 ");
