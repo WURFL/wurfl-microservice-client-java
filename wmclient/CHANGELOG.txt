@@ -5,6 +5,7 @@
 - Requests now send a "java-wmclient-api-<version>" token in the User-Agent header (the Apache HttpClient UA is kept as postfix)
 - Added a create() overload that accepts a User-Agent token prefix, so wrapper clients (e.g. Scala) can prepend their own token
 - Added setHTTPTimeout(connection, transfer) (seconds; <= 0 selects the default) and now applies default timeouts of 10s connect / 60s transfer; previously requests could block indefinitely. Behaviour change: a request to an unresponsive server now fails instead of hanging
+- Behaviour change: setRequestedCapabilities now replaces both the static and the virtual selection on every call (a capability kind you do not name is cleared), matching the Go client; previously an untouched or all-invalid kind kept its previous selection
 - getApiVersion() now reports the package version (3.0.0)
 
 2.1.9 - July 15, 2025

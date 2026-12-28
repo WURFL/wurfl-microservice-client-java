@@ -658,6 +658,27 @@ public class WmClientTest {
     }
 
     @Test
+    public void setRequestedCapabilitiesReplacesBothKindsTest() throws WmException {
+        WmClient client = createCachedTestClient(1000);
+        String ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 10_2_1 like Mac OS X) AppleWebKit/602.4.6 (KHTML, like Gecko) Version/10.0 Mobile/14D27 Safari/602.1";
+
+        // Select one static and one virtual capability through the combined setter.
+        client.setRequestedCapabilities(new String[]{"brand_name", "is_ios"});
+        Model.JSONDeviceData d = client.lookupUseragent(ua);
+        Assert.assertNotNull(d.capabilities.get("brand_name"));
+        Assert.assertNotNull(d.capabilities.get("is_ios"));
+
+        // A later combined call that names only a static capability must replace BOTH selections,
+        // dropping the previously requested virtual capability (M1 fix: both kinds replaced every call).
+        // Before the fix, is_ios lingered in the virtual selection and was still returned.
+        client.setRequestedCapabilities(new String[]{"brand_name"});
+        d = client.lookupUseragent(ua);
+        Assert.assertNotNull(d.capabilities.get("brand_name"));
+        Assert.assertNull(d.capabilities.get("is_ios"));
+        client.destroyConnection();
+    }
+
+    @Test
     public void multiThreadedLookupTest() throws WmException, InterruptedException, ExecutionException {
         WmClient client = createCachedTestClient(1000);
         List<Callable<Boolean>> lookups = createLookupTasks(8, client);

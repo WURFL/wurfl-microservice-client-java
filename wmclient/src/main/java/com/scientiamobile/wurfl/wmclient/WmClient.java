@@ -31,7 +31,6 @@ package com.scientiamobile.wurfl.wmclient;
 
 import com.google.gson.Gson;
 import com.scientiamobile.wurfl.wmclient.Model.Request;
-import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpEntity;
@@ -539,13 +538,9 @@ public class WmClient {
                 vcapNames.add(name);
             }
         }
-        if (CollectionUtils.isNotEmpty(capNames)) {
-            this.requestedStaticCaps = capNames.toArray(new String[0]);
-        }
-
-        if (CollectionUtils.isNotEmpty(vcapNames)) {
-            this.requestedVirtualCaps = vcapNames.toArray(new String[0]);
-        }
+        // Always replace both kinds, as Go does: a kind that received no valid name resets to "all"
+        this.requestedStaticCaps = capNames.toArray(new String[0]);
+        this.requestedVirtualCaps = vcapNames.toArray(new String[0]);
         clearCaches();
     }
 
