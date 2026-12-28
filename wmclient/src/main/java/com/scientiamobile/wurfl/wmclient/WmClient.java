@@ -75,11 +75,12 @@ public class WmClient {
     private String[] staticCaps;
     private String[] virtualCaps;
 
-    // Requested are used in the lookup requests, accessible via the SetRequested[...] methods
-    private String[] requestedStaticCaps;
-    private String[] requestedVirtualCaps;
+    // Requested are used in the lookup requests, accessible via the SetRequested[...] methods.
+    // volatile: the arrays are replaced wholesale by the setters and read by lookups on other threads.
+    private volatile String[] requestedStaticCaps;
+    private volatile String[] requestedVirtualCaps;
 
-    private String[] importantHeaders;
+    private volatile String[] importantHeaders;
 
     // Internal caches
     private LRUCache<String, Model.JSONDeviceData> devIDCache; // Maps device ID -> JSONDeviceData
@@ -94,7 +95,9 @@ public class WmClient {
     private final AtomicLong cacheLastResetTimestamp = new AtomicLong(System.currentTimeMillis() / 1000L);
 
     // Time of last WURFL.xml file load on server
-    private String ltime;
+    private volatile String ltime;
+    // Guards the check-then-set on ltime in clearCachesIfNeeded
+    private final Object ltimeLock = new Object();
 
     // Stores the result of time consuming call getAllMakeModel
     Model.JSONMakeModel[] makeModels = new Model.JSONMakeModel[0];
@@ -149,11 +152,17 @@ public class WmClient {
     }
 
     private String createUrl(String path) {
-        String bpath = scheme + "://" + host + ":" + port + "/";
+        StringBuilder url = new StringBuilder();
+        url.append(scheme).append("://").append(host).append(":").append(port);
         if (StringUtils.isNotEmpty(baseURI)) {
-            bpath += baseURI + "/";
+            // Trim stray slashes from the base URI (as Go does) so the URL has no doubled slashes
+            url.append("/").append(StringUtils.strip(baseURI, "/"));
         }
-        return bpath + "/" + path;
+        if (!path.startsWith("/")) {
+            url.append("/");
+        }
+        url.append(path);
+        return url.toString();
     }
 
     /**
@@ -199,8 +208,11 @@ public class WmClient {
             Arrays.sort(client.virtualCaps);
             client.ltime = info.ltime;
             return client;
+        } catch (WmException e) {
+            // Already a WmException with a meaningful message: do not re-wrap it
+            throw e;
         } catch (Exception e) {
-            throw new WmException("Unable to create wm client: " + e.getMessage());
+            throw new WmException("Unable to create wm client: " + e.getMessage(), e);
         }
     }
 
@@ -239,6 +251,9 @@ public class WmClient {
             // Check if cache must be cleared
             clearCachesIfNeeded(info.ltime);
             return info;
+        } catch (WmException e) {
+            // Already a WmException (e.g. empty or malformed server data): do not re-wrap it
+            throw e;
         } catch (Exception e) {
             throw new WmException("Unable to get information from WM server :" + e.getMessage(), e);
         }
@@ -328,18 +343,17 @@ public class WmClient {
      */
     public String[] getAllVersionsForOS(String osName) throws WmException {
         loadDeviceOsesData();
-        if (deviceOsVersionsMap.containsKey(osName)) {
-            List<String> osVers = deviceOsVersionsMap.get(osName);
-            Iterator<String> it = osVers.iterator();
-            while (it.hasNext()) {
-                if ("".equals(it.next())) {
-                    it.remove();
-                }
-            }
-            return osVers.toArray(new String[0]);
-        } else {
+        List<String> osVers;
+        synchronized (deviceOSesLock) {
+            List<String> cached = deviceOsVersionsMap.get(osName);
+            // Copy the cached list rather than mutating it in place: it is shared across threads
+            osVers = (cached == null) ? null : new ArrayList<>(cached);
+        }
+        if (osVers == null) {
             throw new WmException(String.format("Error getting data from WM server: %s does not exist", osName));
         }
+        osVers.removeIf(""::equals);
+        return osVers.toArray(new String[0]);
     }
 
     private void loadDeviceMakesData() throws WmException {
@@ -665,6 +679,9 @@ public class WmClient {
                 }
             }
             return device;
+        } catch (WmException e) {
+            // Already a WmException carrying the server error message: do not re-wrap it
+            throw e;
         } catch (Exception e) {
             throw new WmException("Unable to complete request to WM server: " + e.getMessage(), e);
         }
@@ -737,10 +754,11 @@ public class WmClient {
             devIDCache.clear();
         }
 
-        makeModels = new Model.JSONMakeModel[0];
-        deviceMakes = new String[0];
-        deviceMakesMap = new HashMap<>();
-
+        synchronized (deviceMakesLock) {
+            makeModels = new Model.JSONMakeModel[0];
+            deviceMakes = new String[0];
+            deviceMakesMap = new HashMap<>();
+        }
 
         synchronized (deviceOSesLock) {
             deviceOSes = new String[0];
@@ -753,10 +771,17 @@ public class WmClient {
 
 
     private void clearCachesIfNeeded(String ltime) {
-        if (ltime != null && !ltime.equals(this.ltime)) {
-            this.ltime = ltime;
-            clearCaches();
+        if (ltime == null) {
+            return;
         }
+        // Atomic check-then-set so two threads seeing a new ltime do not both fall through
+        synchronized (ltimeLock) {
+            if (ltime.equals(this.ltime)) {
+                return;
+            }
+            this.ltime = ltime;
+        }
+        clearCaches();
     }
 
     private String getUserAgentCacheKey(Map<String, String> headers, String cacheType) throws WmException {
