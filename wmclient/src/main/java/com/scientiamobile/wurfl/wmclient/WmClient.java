@@ -120,6 +120,9 @@ public class WmClient {
     // internal http client
     private CloseableHttpClient _internalClient;
 
+    // Shared Gson instance (thread-safe), reused across requests instead of allocating one per call
+    static final Gson GSON = new Gson();
+
     // Default HTTP timeouts, in milliseconds (10s connect, 60s transfer), matching the Go client defaults
     private final static int DEFAULT_CONN_TIMEOUT_MS = 10000;
     private final static int DEFAULT_TRANSFER_TIMEOUT_MS = 60000;
@@ -329,7 +332,9 @@ public class WmClient {
                 deviceOsVersionsMap = dmMap;
             }
 
-        } catch (IOException e) {
+        } catch (Exception e) {
+            // Catch broadly so a failure after destroyConnection (IllegalStateException from the
+            // shut-down pool) is reported as a WmException, as the Javadoc promises
             throw new WmException("An error occurred getting device os name and version data " + e.getMessage(), e);
         }
     }
@@ -391,7 +396,9 @@ public class WmClient {
                 this.deviceMakesMap = dmMap;
                 this.deviceMakes = devMakes.toArray(new String[0]);
             }
-        } catch (IOException e) {
+        } catch (Exception e) {
+            // Catch broadly so a failure after destroyConnection (IllegalStateException from the
+            // shut-down pool) is reported as a WmException, as the Javadoc promises
             throw new WmException("An error occurred getting makes and model data " + e.getMessage(), e);
         }
     }
@@ -419,6 +426,11 @@ public class WmClient {
      * @throws WmException In case any error occurs
      */
     public Model.JSONDeviceData lookupDeviceId(String wurflId) throws WmException {
+
+        // Fail locally on an empty id instead of making a round-trip that the server would reject
+        if (StringUtils.isEmpty(wurflId)) {
+            throw new WmException("The given WURFL device id is null or empty");
+        }
 
         Request request = newRequest(null, this.requestedStaticCaps, this.requestedVirtualCaps, wurflId);
         return internalRequest("/v2/lookupdeviceid/json", request, DEVICE_ID_CACHE_TYPE);
@@ -645,9 +657,8 @@ public class WmClient {
         }
 
         // No device found in cache, let's try a server lookup
-        Gson gson = new Gson();
         StringEntity requestEntity = new StringEntity(
-                gson.toJson(request),
+                GSON.toJson(request),
                 ContentType.APPLICATION_JSON);
 
         HttpPost postMethod = new HttpPost(createUrl(path));
@@ -672,9 +683,9 @@ public class WmClient {
             }
 
             if (cacheType != null) {
-                if (cacheType.equals(USERAGENT_CACHE_TYPE) && devIDCache != null && !"".equals(cacheKey)) {
+                if (cacheType.equals(USERAGENT_CACHE_TYPE) && uaCache != null && !"".equals(cacheKey)) {
                     safePutDevice(uaCache, cacheKey, device);
-                } else if (cacheType.equals(DEVICE_ID_CACHE_TYPE) && uaCache != null && !"".equals(cacheKey)) {
+                } else if (cacheType.equals(DEVICE_ID_CACHE_TYPE) && devIDCache != null && !"".equals(cacheKey)) {
                     safePutDevice(devIDCache, cacheKey, device);
                 }
             }
@@ -869,7 +880,6 @@ class WmDataHandler<T> implements ResponseHandler<T> {
 
     @Override
     public T handleResponse(HttpResponse res) throws IOException {
-        Gson gson = new Gson();
         int status = res.getStatusLine().getStatusCode();
         String json;
         if (status >= 200 && status < 300) {
@@ -878,7 +888,7 @@ class WmDataHandler<T> implements ResponseHandler<T> {
             json = entity != null ? EntityUtils.toString(entity) : null;
 
 
-            T result = gson.fromJson(json, type);
+            T result = WmClient.GSON.fromJson(json, type);
             return result;
         } else {
             throw new ClientProtocolException("Unexpected response status: " + status);
