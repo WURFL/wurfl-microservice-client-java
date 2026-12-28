@@ -411,11 +411,27 @@ public class WmClient {
     }
 
     /**
-     * Performs a device detection using an HTTP request object, as passed from Java Web applications
+     * Performs a device detection using an HTTP request object, as passed from Java Web applications.
+     * <p>
+     * This method depends on the {@code javax.servlet} API, which is {@code provided}-scoped and not
+     * supplied transitively; callers must have a servlet API on their own classpath. It also uses the
+     * legacy {@code javax.servlet} namespace, so a {@code jakarta.servlet} request (Tomcat 10+,
+     * Spring 6 / Spring Boot 3) cannot be passed to it. Where you only have the headers, or you are on
+     * a Jakarta stack, prefer {@link #lookupHeaders(Map)}, which needs no servlet API. For example:
+     * <pre>{@code
+     * Map<String, String> headers = new HashMap<>();
+     * Enumeration<String> names = httpRequest.getHeaderNames();
+     * while (names.hasMoreElements()) {
+     *     String name = names.nextElement();
+     *     headers.put(name, httpRequest.getHeader(name));
+     * }
+     * JSONDeviceData device = client.lookupHeaders(headers);
+     * }</pre>
      *
      * @param httpRequest an instance of HTTPServletRequest
      * @return An object containing the device capabilities
      * @throws WmException In case any error occurs during device detection
+     * @see #lookupHeaders(Map)
      */
     public Model.JSONDeviceData lookupRequest(HttpServletRequest httpRequest) throws WmException {
 

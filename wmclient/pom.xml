@@ -62,11 +62,15 @@
         </dependency>
 
 
-        <!-- Servlet reference for lookup request-->
+        <!-- Servlet reference, needed only to compile lookupRequest(HttpServletRequest).
+             Scope 'provided' so it is NOT forced transitively onto consumers: the servlet
+             container supplies the servlet API at runtime, and consumers that only use
+             lookupHeaders(Map) need no servlet API at all. -->
         <dependency>
             <groupId>javax.servlet</groupId>
             <artifactId>servlet-api</artifactId>
             <version>2.5</version>
+            <scope>provided</scope>
         </dependency>
         <!-- Apache HttpClient -->
         <dependency>
