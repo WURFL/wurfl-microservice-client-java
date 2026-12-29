@@ -11,6 +11,9 @@
 - Server error responses are no longer double-wrapped: a WmException raised while handling a request (for example a server error, or empty/invalid getinfo data) is rethrown as-is instead of being caught and wrapped again, so its message is no longer duplicated and its cause chain is preserved. Affects getInfo(), create() and the lookup methods
 - Thread-safety: the requested static/virtual capabilities, important headers and ltime are now published safely across threads; getAllVersionsForOS() copies the cached version list instead of removing entries from the shared one; clearCaches() updates the make/model state under its lock; and the ltime check-then-clear is now atomic
 - createUrl() no longer produces doubled slashes (e.g. host:port//v2/...); the base URI is trimmed of stray slashes, as the Go client does
+- lookupDeviceId() now rejects a null or empty id locally with a WmException instead of making a round-trip to the server
+- After destroyConnection(), the enumeration methods (getAllDeviceMakes/getAllDevicesForMake/getAllOSes/getAllVersionsForOS) now fail with a WmException instead of a raw IllegalStateException, as their Javadoc promises
+- Internal cleanups: the user-agent and device caches now use the correct null-guards; a single shared Gson instance is reused across requests instead of one per call; and commons-io, which was unused, has been dropped from the dependencies
 - getApiVersion() now reports the package version (3.0.0)
 
 2.1.9 - July 15, 2025

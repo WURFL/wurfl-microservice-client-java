@@ -338,7 +338,7 @@ public class WmClientTest {
             _client.lookupDeviceId(null);
         } catch (WmException e) {
             exc = true;
-            assertTrue(e.getMessage().contains("device is missing"));
+            assertTrue(e.getMessage().contains("null or empty"));
         }
         assertTrue(exc);
     }
@@ -350,11 +350,19 @@ public class WmClientTest {
             _client.lookupDeviceId("");
         } catch (WmException e) {
             exc = true;
-            assertTrue(e.getMessage().contains("device is missing"));
+            assertTrue(e.getMessage().contains("null or empty"));
         }
         assertTrue(exc);
 
 
+    }
+
+    @Test(expectedExceptions = WmException.class)
+    public void getAllDeviceMakesAfterDestroyThrowsWmExceptionTest() throws WmException {
+        WmClient client = createCachedTestClient(1000);
+        client.destroyConnection();
+        // After destroy, this must surface as a WmException, not a raw IllegalStateException
+        client.getAllDeviceMakes();
     }
 
     @Test
