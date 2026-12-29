@@ -4,6 +4,16 @@
 - Added getCacheStats() / resetCacheStats() and the JSONStatsData model to read cache hit/miss statistics for the user-agent and device-id caches
 - Requests now send a "java-wmclient-api-<version>" token in the User-Agent header (the Apache HttpClient UA is kept as postfix)
 - Added a create() overload that accepts a User-Agent token prefix, so wrapper clients (e.g. Scala) can prepend their own token
+- Added setHTTPTimeout(connection, transfer) (seconds; <= 0 selects the default) and now applies default timeouts of 10s connect / 60s transfer; previously requests could block indefinitely. Behaviour change: a request to an unresponsive server now fails instead of hanging
+- Behaviour change: setRequestedCapabilities now replaces both the static and the virtual selection on every call (a capability kind you do not name is cleared), matching the Go client; previously an untouched or all-invalid kind kept its previous selection
+- The javax.servlet-api dependency is now 'provided' scope instead of compile, so it is no longer forced transitively onto consumers. Consumers that do not use lookupRequest(HttpServletRequest) are unaffected (and no longer get a stale javax.servlet 2.5 jar that could clash with their container or Jakarta API); consumers that do use lookupRequest must have a servlet API on their own classpath, adding javax.servlet:servlet-api at 'provided' scope if they were relying on the transitive one. lookupRequest is not deprecated, but its Javadoc now recommends lookupHeaders(Map), which needs no servlet API and works on both javax and jakarta stacks
+- Behaviour change: the marketing name of a make/model (getAllDevicesForMake) is now "" when the server omits it, instead of null, matching the Go and PHP clients; code that printed or concatenated it no longer sees a null
+- Server error responses are no longer double-wrapped: a WmException raised while handling a request (for example a server error, or empty/invalid getinfo data) is rethrown as-is instead of being caught and wrapped again, so its message is no longer duplicated and its cause chain is preserved. Affects getInfo(), create() and the lookup methods
+- Thread-safety: the requested static/virtual capabilities, important headers and ltime are now published safely across threads; getAllVersionsForOS() copies the cached version list instead of removing entries from the shared one; clearCaches() updates the make/model state under its lock; and the ltime check-then-clear is now atomic
+- createUrl() no longer produces doubled slashes (e.g. host:port//v2/...); the base URI is trimmed of stray slashes, as the Go client does
+- lookupDeviceId() now rejects a null or empty id locally with a WmException instead of making a round-trip to the server
+- After destroyConnection(), the enumeration methods (getAllDeviceMakes/getAllDevicesForMake/getAllOSes/getAllVersionsForOS) now fail with a WmException instead of a raw IllegalStateException, as their Javadoc promises
+- Internal cleanups: the user-agent and device caches now use the correct null-guards; a single shared Gson instance is reused across requests instead of one per call; and commons-io, which was unused, has been dropped from the dependencies
 - getApiVersion() now reports the package version (3.0.0)
 
 2.1.9 - July 15, 2025
