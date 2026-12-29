@@ -29,6 +29,7 @@ limitations under the License.
 */
 package com.scientiamobile.wurfl.wmclient;
 
+import com.google.gson.Gson;
 import org.apache.commons.collections4.MapUtils;
 import org.apache.commons.collections4.iterators.EmptyIterator;
 import org.apache.commons.collections4.iterators.IteratorEnumeration;
@@ -87,6 +88,55 @@ public class WmClientTest {
         assertTrue(isJava8min, "Java 8 is the minimum version required to run WMClient and its tests");
     }
 
+    @Test
+    public void deviceMtimeIsParsed64BitTest() {
+        // A timestamp past Integer.MAX_VALUE must still parse and keep its full value now that mtime is a long.
+        long mtime = 2147483648L; // Integer.MAX_VALUE + 1
+        String json = "{\"capabilities\":{},\"error\":\"\",\"mtime\":" + mtime + ",\"ltime\":\"2026-12-22\"}";
+        Model.JSONDeviceData device = new Gson().fromJson(json, Model.JSONDeviceData.class);
+        assertNotNull(device);
+        assertEquals(device.mtime, mtime);
+    }
+
+    @Test
+    public void getWmClientUserAgentTest() {
+        // Token comes first, Apache HttpClient UA is kept as postfix.
+        String ua = _client.getWmClientUserAgent("");
+        assertTrue(ua.startsWith("java-wmclient-api-" + _client.getApiVersion()),
+                "User-Agent must start with the WM client token");
+        assertTrue(ua.contains("Apache-HttpClient/"),
+                "User-Agent must keep the Apache HttpClient UA as postfix");
+    }
+
+    @Test
+    public void setHTTPTimeoutTest() throws WmException {
+        WmClient client = createCachedTestClient(1000);
+        // Default timeouts: 10s connect, 60s transfer
+        assertEquals(client.getRequestConfig().getConnectTimeout(), 10000);
+        assertEquals(client.getRequestConfig().getSocketTimeout(), 60000);
+        // Seconds are converted to milliseconds
+        client.setHTTPTimeout(5, 15);
+        assertEquals(client.getRequestConfig().getConnectTimeout(), 5000);
+        assertEquals(client.getRequestConfig().getConnectionRequestTimeout(), 5000);
+        assertEquals(client.getRequestConfig().getSocketTimeout(), 15000);
+        // A value <= 0 restores the default
+        client.setHTTPTimeout(0, -1);
+        assertEquals(client.getRequestConfig().getConnectTimeout(), 10000);
+        assertEquals(client.getRequestConfig().getSocketTimeout(), 60000);
+        // Requests still work with custom timeouts applied
+        client.setHTTPTimeout(10, 30);
+        assertNotNull(client.getInfo());
+        client.destroyConnection();
+    }
+
+    @Test
+    public void getWmClientUserAgentWithPrefixTest() {
+        // A wrapper prefix (e.g. from the Scala client) is prepended before the token.
+        String ua = _client.getWmClientUserAgent("scala-wmclient-api-1.0.0 ");
+        assertTrue(ua.startsWith("scala-wmclient-api-1.0.0 java-wmclient-api-" + _client.getApiVersion()),
+                "A wrapper prefix must be prepended before the WM client token");
+    }
+
 
     public WmClient createCachedTestClient(int csize) throws WmException {
         String host = "localhost";
@@ -123,6 +173,24 @@ public class WmClientTest {
         assertTrue(client.getVirtualCaps().length > 0);
         assertTrue(client.getStaticCaps().length > 0);
 
+    }
+
+    @Test
+    public void createWithUserAgentPrefixTest() throws WmException {
+        String host = "localhost";
+        String port = "8080";
+        String envHost = System.getenv("WM_HOST");
+        String envPort = System.getenv("WM_PORT");
+        if (StringUtils.isNotEmpty(envHost)){
+            host = envHost;
+        }
+        if(StringUtils.isNotEmpty(envPort)){
+            port = envPort;
+        }
+        // Wrapper prefix overload must create a working client and carry the prefix into its User-Agent.
+        WmClient client = WmClient.create("http", host, port, "", "scala-wmclient-api-1.0.0 ");
+        assertNotNull(client);
+        assertTrue(client.getStaticCaps().length > 0);
     }
 
     @Test(expectedExceptions = {WmException.class})
@@ -246,13 +314,31 @@ public class WmClientTest {
     }
 
     @Test
+    public void lookupServerErrorMessageNotDoubleWrappedTest() {
+        boolean exc = false;
+        try {
+            _client.lookupDeviceId("nokia_generic_series40_wrong");
+        } catch (WmException e) {
+            exc = true;
+            String msg = e.getMessage();
+            // The server error must be reported once, not wrapped (and prefixed) twice
+            String prefix = "Unable to complete request to WM server:";
+            int first = msg.indexOf(prefix);
+            assertTrue(first >= 0, "message should carry the request-failure prefix");
+            int second = msg.indexOf(prefix, first + 1);
+            assertEquals(second, -1, "server error message must not be double-wrapped: " + msg);
+        }
+        assertTrue(exc);
+    }
+
+    @Test
     public void lookupDeviceIdWithNullIdTest() {
         boolean exc = false;
         try {
             _client.lookupDeviceId(null);
         } catch (WmException e) {
             exc = true;
-            assertTrue(e.getMessage().contains("device is missing"));
+            assertTrue(e.getMessage().contains("null or empty"));
         }
         assertTrue(exc);
     }
@@ -264,11 +350,30 @@ public class WmClientTest {
             _client.lookupDeviceId("");
         } catch (WmException e) {
             exc = true;
-            assertTrue(e.getMessage().contains("device is missing"));
+            assertTrue(e.getMessage().contains("null or empty"));
         }
         assertTrue(exc);
 
 
+    }
+
+    @Test(expectedExceptions = WmException.class)
+    public void getAllDeviceMakesAfterDestroyThrowsWmExceptionTest() throws WmException {
+        WmClient client = createCachedTestClient(1000);
+        client.destroyConnection();
+        // After destroy, this must surface as a WmException, not a raw IllegalStateException
+        client.getAllDeviceMakes();
+    }
+
+    @Test
+    public void createUrlHasNoDoubledSlashesTest() throws Exception {
+        java.lang.reflect.Method m = WmClient.class.getDeclaredMethod("createUrl", String.class);
+        m.setAccessible(true);
+        String url = (String) m.invoke(_client, "/v2/getinfo/json");
+        // No doubled slash after the scheme separator
+        String afterScheme = url.substring(url.indexOf("://") + 3);
+        assertFalse(afterScheme.contains("//"), "URL must not contain doubled slashes: " + url);
+        assertTrue(url.endsWith("/v2/getinfo/json"), "URL must end with the endpoint: " + url);
     }
 
     @Test
@@ -590,6 +695,27 @@ public class WmClientTest {
     }
 
     @Test
+    public void setRequestedCapabilitiesReplacesBothKindsTest() throws WmException {
+        WmClient client = createCachedTestClient(1000);
+        String ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 10_2_1 like Mac OS X) AppleWebKit/602.4.6 (KHTML, like Gecko) Version/10.0 Mobile/14D27 Safari/602.1";
+
+        // Select one static and one virtual capability through the combined setter.
+        client.setRequestedCapabilities(new String[]{"brand_name", "is_ios"});
+        Model.JSONDeviceData d = client.lookupUseragent(ua);
+        Assert.assertNotNull(d.capabilities.get("brand_name"));
+        Assert.assertNotNull(d.capabilities.get("is_ios"));
+
+        // A later combined call that names only a static capability must replace BOTH selections,
+        // dropping the previously requested virtual capability (M1 fix: both kinds replaced every call).
+        // Before the fix, is_ios lingered in the virtual selection and was still returned.
+        client.setRequestedCapabilities(new String[]{"brand_name"});
+        d = client.lookupUseragent(ua);
+        Assert.assertNotNull(d.capabilities.get("brand_name"));
+        Assert.assertNull(d.capabilities.get("is_ios"));
+        client.destroyConnection();
+    }
+
+    @Test
     public void multiThreadedLookupTest() throws WmException, InterruptedException, ExecutionException {
         WmClient client = createCachedTestClient(1000);
         List<Callable<Boolean>> lookups = createLookupTasks(8, client);
@@ -666,6 +792,8 @@ public class WmClientTest {
 
             for(Model.JSONModelMktName mdmk: modelMktNames){
                 assertNotNull(mdmk);
+                // Marketing name is "" (never null) when the server omits it
+                assertNotNull(mdmk.marketingName);
             }
         }
         finally {
