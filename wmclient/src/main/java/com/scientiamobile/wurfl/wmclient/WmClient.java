@@ -270,7 +270,10 @@ public class WmClient {
     public String[] getAllDeviceMakes() throws WmException {
 
         loadDeviceMakesData();
-        return deviceMakes;
+        // Read the shared reference under the lock: clearCaches()/destroyConnection() can swap or null it concurrently
+        synchronized (deviceMakesLock) {
+            return deviceMakes;
+        }
     }
 
     /**
@@ -284,14 +287,17 @@ public class WmClient {
     public Model.JSONModelMktName[] getAllDevicesForMake(String make) throws WmException {
         loadDeviceMakesData();
 
-        if (deviceMakesMap.containsKey(make)) {
-            List<Model.JSONModelMktName> mdMks = deviceMakesMap.get(make);
-            // It is counterintuitive, but providing a zero length array is faster than providing a fixed size one with Java 6+
-            return mdMks.toArray(new Model.JSONModelMktName[0]);
-        } else {
+        // Read the shared map under the lock: clearCaches()/destroyConnection() can swap or null it
+        // concurrently, so a lock-free containsKey()/get() pair could see a null value and throw.
+        List<Model.JSONModelMktName> mdMks;
+        synchronized (deviceMakesLock) {
+            mdMks = (deviceMakesMap == null) ? null : deviceMakesMap.get(make);
+        }
+        if (mdMks == null) {
             throw new WmException(String.format("Error getting data from WM server: %s does not exist", make));
         }
-
+        // It is counterintuitive, but providing a zero length array is faster than providing a fixed size one with Java 6+
+        return mdMks.toArray(new Model.JSONModelMktName[0]);
     }
 
     /**
