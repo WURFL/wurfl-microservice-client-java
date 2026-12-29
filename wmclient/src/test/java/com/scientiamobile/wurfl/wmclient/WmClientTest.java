@@ -314,13 +314,31 @@ public class WmClientTest {
     }
 
     @Test
+    public void lookupServerErrorMessageNotDoubleWrappedTest() {
+        boolean exc = false;
+        try {
+            _client.lookupDeviceId("nokia_generic_series40_wrong");
+        } catch (WmException e) {
+            exc = true;
+            String msg = e.getMessage();
+            // The server error must be reported once, not wrapped (and prefixed) twice
+            String prefix = "Unable to complete request to WM server:";
+            int first = msg.indexOf(prefix);
+            assertTrue(first >= 0, "message should carry the request-failure prefix");
+            int second = msg.indexOf(prefix, first + 1);
+            assertEquals(second, -1, "server error message must not be double-wrapped: " + msg);
+        }
+        assertTrue(exc);
+    }
+
+    @Test
     public void lookupDeviceIdWithNullIdTest() {
         boolean exc = false;
         try {
             _client.lookupDeviceId(null);
         } catch (WmException e) {
             exc = true;
-            assertTrue(e.getMessage().contains("device is missing"));
+            assertTrue(e.getMessage().contains("null or empty"));
         }
         assertTrue(exc);
     }
@@ -332,11 +350,30 @@ public class WmClientTest {
             _client.lookupDeviceId("");
         } catch (WmException e) {
             exc = true;
-            assertTrue(e.getMessage().contains("device is missing"));
+            assertTrue(e.getMessage().contains("null or empty"));
         }
         assertTrue(exc);
 
 
+    }
+
+    @Test(expectedExceptions = WmException.class)
+    public void getAllDeviceMakesAfterDestroyThrowsWmExceptionTest() throws WmException {
+        WmClient client = createCachedTestClient(1000);
+        client.destroyConnection();
+        // After destroy, this must surface as a WmException, not a raw IllegalStateException
+        client.getAllDeviceMakes();
+    }
+
+    @Test
+    public void createUrlHasNoDoubledSlashesTest() throws Exception {
+        java.lang.reflect.Method m = WmClient.class.getDeclaredMethod("createUrl", String.class);
+        m.setAccessible(true);
+        String url = (String) m.invoke(_client, "/v2/getinfo/json");
+        // No doubled slash after the scheme separator
+        String afterScheme = url.substring(url.indexOf("://") + 3);
+        assertFalse(afterScheme.contains("//"), "URL must not contain doubled slashes: " + url);
+        assertTrue(url.endsWith("/v2/getinfo/json"), "URL must end with the endpoint: " + url);
     }
 
     @Test
@@ -755,6 +792,8 @@ public class WmClientTest {
 
             for(Model.JSONModelMktName mdmk: modelMktNames){
                 assertNotNull(mdmk);
+                // Marketing name is "" (never null) when the server omits it
+                assertNotNull(mdmk.marketingName);
             }
         }
         finally {
