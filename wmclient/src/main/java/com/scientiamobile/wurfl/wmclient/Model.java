@@ -249,7 +249,8 @@ public class Model {
          */
         public JSONModelMktName(String modelName, String marketingName) {
             this.modelName = modelName;
-            this.marketingName = marketingName;
+            // Match the Go and PHP clients: an absent marketing name is "" rather than null
+            this.marketingName = marketingName != null ? marketingName : "";
         }
     }
 

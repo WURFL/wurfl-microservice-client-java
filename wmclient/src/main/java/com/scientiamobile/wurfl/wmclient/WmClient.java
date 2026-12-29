@@ -31,7 +31,6 @@ package com.scientiamobile.wurfl.wmclient;
 
 import com.google.gson.Gson;
 import com.scientiamobile.wurfl.wmclient.Model.Request;
-import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.http.HttpEntity;
@@ -76,11 +75,12 @@ public class WmClient {
     private String[] staticCaps;
     private String[] virtualCaps;
 
-    // Requested are used in the lookup requests, accessible via the SetRequested[...] methods
-    private String[] requestedStaticCaps;
-    private String[] requestedVirtualCaps;
+    // Requested are used in the lookup requests, accessible via the SetRequested[...] methods.
+    // volatile: the arrays are replaced wholesale by the setters and read by lookups on other threads.
+    private volatile String[] requestedStaticCaps;
+    private volatile String[] requestedVirtualCaps;
 
-    private String[] importantHeaders;
+    private volatile String[] importantHeaders;
 
     // Internal caches
     private LRUCache<String, Model.JSONDeviceData> devIDCache; // Maps device ID -> JSONDeviceData
@@ -95,7 +95,9 @@ public class WmClient {
     private final AtomicLong cacheLastResetTimestamp = new AtomicLong(System.currentTimeMillis() / 1000L);
 
     // Time of last WURFL.xml file load on server
-    private String ltime;
+    private volatile String ltime;
+    // Guards the check-then-set on ltime in clearCachesIfNeeded
+    private final Object ltimeLock = new Object();
 
     // Stores the result of time consuming call getAllMakeModel
     Model.JSONMakeModel[] makeModels = new Model.JSONMakeModel[0];
@@ -117,6 +119,9 @@ public class WmClient {
 
     // internal http client
     private CloseableHttpClient _internalClient;
+
+    // Shared Gson instance (thread-safe), reused across requests instead of allocating one per call
+    static final Gson GSON = new Gson();
 
     // Default HTTP timeouts, in milliseconds (10s connect, 60s transfer), matching the Go client defaults
     private final static int DEFAULT_CONN_TIMEOUT_MS = 10000;
@@ -150,11 +155,17 @@ public class WmClient {
     }
 
     private String createUrl(String path) {
-        String bpath = scheme + "://" + host + ":" + port + "/";
+        StringBuilder url = new StringBuilder();
+        url.append(scheme).append("://").append(host).append(":").append(port);
         if (StringUtils.isNotEmpty(baseURI)) {
-            bpath += baseURI + "/";
+            // Trim stray slashes from the base URI (as Go does) so the URL has no doubled slashes
+            url.append("/").append(StringUtils.strip(baseURI, "/"));
         }
-        return bpath + "/" + path;
+        if (!path.startsWith("/")) {
+            url.append("/");
+        }
+        url.append(path);
+        return url.toString();
     }
 
     /**
@@ -200,8 +211,11 @@ public class WmClient {
             Arrays.sort(client.virtualCaps);
             client.ltime = info.ltime;
             return client;
+        } catch (WmException e) {
+            // Already a WmException with a meaningful message: do not re-wrap it
+            throw e;
         } catch (Exception e) {
-            throw new WmException("Unable to create wm client: " + e.getMessage());
+            throw new WmException("Unable to create wm client: " + e.getMessage(), e);
         }
     }
 
@@ -240,6 +254,9 @@ public class WmClient {
             // Check if cache must be cleared
             clearCachesIfNeeded(info.ltime);
             return info;
+        } catch (WmException e) {
+            // Already a WmException (e.g. empty or malformed server data): do not re-wrap it
+            throw e;
         } catch (Exception e) {
             throw new WmException("Unable to get information from WM server :" + e.getMessage(), e);
         }
@@ -315,7 +332,9 @@ public class WmClient {
                 deviceOsVersionsMap = dmMap;
             }
 
-        } catch (IOException e) {
+        } catch (Exception e) {
+            // Catch broadly so a failure after destroyConnection (IllegalStateException from the
+            // shut-down pool) is reported as a WmException, as the Javadoc promises
             throw new WmException("An error occurred getting device os name and version data " + e.getMessage(), e);
         }
     }
@@ -329,18 +348,17 @@ public class WmClient {
      */
     public String[] getAllVersionsForOS(String osName) throws WmException {
         loadDeviceOsesData();
-        if (deviceOsVersionsMap.containsKey(osName)) {
-            List<String> osVers = deviceOsVersionsMap.get(osName);
-            Iterator<String> it = osVers.iterator();
-            while (it.hasNext()) {
-                if ("".equals(it.next())) {
-                    it.remove();
-                }
-            }
-            return osVers.toArray(new String[0]);
-        } else {
+        List<String> osVers;
+        synchronized (deviceOSesLock) {
+            List<String> cached = deviceOsVersionsMap.get(osName);
+            // Copy the cached list rather than mutating it in place: it is shared across threads
+            osVers = (cached == null) ? null : new ArrayList<>(cached);
+        }
+        if (osVers == null) {
             throw new WmException(String.format("Error getting data from WM server: %s does not exist", osName));
         }
+        osVers.removeIf(""::equals);
+        return osVers.toArray(new String[0]);
     }
 
     private void loadDeviceMakesData() throws WmException {
@@ -378,7 +396,9 @@ public class WmClient {
                 this.deviceMakesMap = dmMap;
                 this.deviceMakes = devMakes.toArray(new String[0]);
             }
-        } catch (IOException e) {
+        } catch (Exception e) {
+            // Catch broadly so a failure after destroyConnection (IllegalStateException from the
+            // shut-down pool) is reported as a WmException, as the Javadoc promises
             throw new WmException("An error occurred getting makes and model data " + e.getMessage(), e);
         }
     }
@@ -407,16 +427,37 @@ public class WmClient {
      */
     public Model.JSONDeviceData lookupDeviceId(String wurflId) throws WmException {
 
+        // Fail locally on an empty id instead of making a round-trip that the server would reject
+        if (StringUtils.isEmpty(wurflId)) {
+            throw new WmException("The given WURFL device id is null or empty");
+        }
+
         Request request = newRequest(null, this.requestedStaticCaps, this.requestedVirtualCaps, wurflId);
         return internalRequest("/v2/lookupdeviceid/json", request, DEVICE_ID_CACHE_TYPE);
     }
 
     /**
-     * Performs a device detection using an HTTP request object, as passed from Java Web applications
+     * Performs a device detection using an HTTP request object, as passed from Java Web applications.
+     * <p>
+     * This method depends on the {@code javax.servlet} API, which is {@code provided}-scoped and not
+     * supplied transitively; callers must have a servlet API on their own classpath. It also uses the
+     * legacy {@code javax.servlet} namespace, so a {@code jakarta.servlet} request (Tomcat 10+,
+     * Spring 6 / Spring Boot 3) cannot be passed to it. Where you only have the headers, or you are on
+     * a Jakarta stack, prefer {@link #lookupHeaders(Map)}, which needs no servlet API. For example:
+     * <pre>{@code
+     * Map<String, String> headers = new HashMap<>();
+     * Enumeration<String> names = httpRequest.getHeaderNames();
+     * while (names.hasMoreElements()) {
+     *     String name = names.nextElement();
+     *     headers.put(name, httpRequest.getHeader(name));
+     * }
+     * JSONDeviceData device = client.lookupHeaders(headers);
+     * }</pre>
      *
      * @param httpRequest an instance of HTTPServletRequest
      * @return An object containing the device capabilities
      * @throws WmException In case any error occurs during device detection
+     * @see #lookupHeaders(Map)
      */
     public Model.JSONDeviceData lookupRequest(HttpServletRequest httpRequest) throws WmException {
 
@@ -539,13 +580,9 @@ public class WmClient {
                 vcapNames.add(name);
             }
         }
-        if (CollectionUtils.isNotEmpty(capNames)) {
-            this.requestedStaticCaps = capNames.toArray(new String[0]);
-        }
-
-        if (CollectionUtils.isNotEmpty(vcapNames)) {
-            this.requestedVirtualCaps = vcapNames.toArray(new String[0]);
-        }
+        // Always replace both kinds, as Go does: a kind that received no valid name resets to "all"
+        this.requestedStaticCaps = capNames.toArray(new String[0]);
+        this.requestedVirtualCaps = vcapNames.toArray(new String[0]);
         clearCaches();
     }
 
@@ -620,9 +657,8 @@ public class WmClient {
         }
 
         // No device found in cache, let's try a server lookup
-        Gson gson = new Gson();
         StringEntity requestEntity = new StringEntity(
-                gson.toJson(request),
+                GSON.toJson(request),
                 ContentType.APPLICATION_JSON);
 
         HttpPost postMethod = new HttpPost(createUrl(path));
@@ -647,13 +683,16 @@ public class WmClient {
             }
 
             if (cacheType != null) {
-                if (cacheType.equals(USERAGENT_CACHE_TYPE) && devIDCache != null && !"".equals(cacheKey)) {
+                if (cacheType.equals(USERAGENT_CACHE_TYPE) && uaCache != null && !"".equals(cacheKey)) {
                     safePutDevice(uaCache, cacheKey, device);
-                } else if (cacheType.equals(DEVICE_ID_CACHE_TYPE) && uaCache != null && !"".equals(cacheKey)) {
+                } else if (cacheType.equals(DEVICE_ID_CACHE_TYPE) && devIDCache != null && !"".equals(cacheKey)) {
                     safePutDevice(devIDCache, cacheKey, device);
                 }
             }
             return device;
+        } catch (WmException e) {
+            // Already a WmException carrying the server error message: do not re-wrap it
+            throw e;
         } catch (Exception e) {
             throw new WmException("Unable to complete request to WM server: " + e.getMessage(), e);
         }
@@ -726,10 +765,11 @@ public class WmClient {
             devIDCache.clear();
         }
 
-        makeModels = new Model.JSONMakeModel[0];
-        deviceMakes = new String[0];
-        deviceMakesMap = new HashMap<>();
-
+        synchronized (deviceMakesLock) {
+            makeModels = new Model.JSONMakeModel[0];
+            deviceMakes = new String[0];
+            deviceMakesMap = new HashMap<>();
+        }
 
         synchronized (deviceOSesLock) {
             deviceOSes = new String[0];
@@ -742,10 +782,17 @@ public class WmClient {
 
 
     private void clearCachesIfNeeded(String ltime) {
-        if (ltime != null && !ltime.equals(this.ltime)) {
-            this.ltime = ltime;
-            clearCaches();
+        if (ltime == null) {
+            return;
         }
+        // Atomic check-then-set so two threads seeing a new ltime do not both fall through
+        synchronized (ltimeLock) {
+            if (ltime.equals(this.ltime)) {
+                return;
+            }
+            this.ltime = ltime;
+        }
+        clearCaches();
     }
 
     private String getUserAgentCacheKey(Map<String, String> headers, String cacheType) throws WmException {
@@ -833,7 +880,6 @@ class WmDataHandler<T> implements ResponseHandler<T> {
 
     @Override
     public T handleResponse(HttpResponse res) throws IOException {
-        Gson gson = new Gson();
         int status = res.getStatusLine().getStatusCode();
         String json;
         if (status >= 200 && status < 300) {
@@ -842,7 +888,7 @@ class WmDataHandler<T> implements ResponseHandler<T> {
             json = entity != null ? EntityUtils.toString(entity) : null;
 
 
-            T result = gson.fromJson(json, type);
+            T result = WmClient.GSON.fromJson(json, type);
             return result;
         } else {
             throw new ClientProtocolException("Unexpected response status: " + status);
